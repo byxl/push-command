@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.github.com">
+<title>Push Command</title>
+<link rel="manifest" href="manifest.json">
+<style>
+  body { margin:0; padding:16px; background:#050b14; color:#bfeaff; font-family:monospace; }
+  h1,h2 { color:#12e0ff; letter-spacing:3px; font-size:14px; }
+  .panel { border:1px solid #12e0ff55; background:#0b1f3377; padding:12px; margin-bottom:12px; overflow-wrap:anywhere; }
+  input,button { font:inherit; padding:10px; background:#050b14; color:#bfeaff; border:1px solid #12e0ff; }
+  input { width:100%; box-sizing:border-box; margin-bottom:8px; }
+  .passed { color:#4dffa6; } .failed { color:#ff5c6c; } .other { color:#ffb84d; }
+  pre { white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<h1>PUSH COMMAND</h1>
+<details class="panel" id="settings">
+  <summary>SETTINGS</summary>
+  <p><input id="token" type="password" placeholder="GitHub token (blank keeps saved one)"></p>
+  <input id="repos" placeholder="owner/repo, owner/repo2">
+  <button id="save">SAVE</button> <button id="forget">FORGET TOKEN</button>
+</details>
+<button id="refresh">REFRESH</button>
+<div id="list"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function add(parent, tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text || '';
+  if (className) node.className = className;
+  parent.appendChild(node);
+  return node;
+}
+
+async function api(path, options = {}) {
+  const response = await fetch('https://api.github.com/repos/' + path, {
+    ...options,
+    cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + localStorage.getItem('token'), Accept: 'application/vnd.github+json' }
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || response.status);
+  return data;
+}
+
+async function testStatus(repo, sha) {
+  try {
+    const { workflow_runs: runs } = await api(`${repo}/actions/runs?head_sha=${sha}`);
+    if (!runs.length) return ['NOT TESTED', 'other'];
+    if (runs.some((r) => r.status !== 'completed')) return ['TEST RUNNING', 'other'];
+    return runs.every((r) => r.conclusion === 'success') ? ['TEST PASSED', 'passed'] : ['CHECK FAILED OR SKIPPED', 'failed'];
+  } catch { return ['STATUS UNAVAILABLE', 'other']; }
+}
+
+async function showPull(box, repo, pull) {
+  const card = add(box, 'div', '', 'panel');
+  add(card, 'strong', `#${pull.number} ${pull.title}`);
+  add(card, 'div', `${pull.user.login}: ${pull.head.ref} → ${pull.base.ref}`);
+  if (pull.body) add(card, 'pre', pull.body.replace('[skip ci]', '').trim());
+  const [label, kind] = await testStatus(repo, pull.head.sha);
+  add(card, 'div', label, kind);
+  const files = await api(`${repo}/pulls/${pull.number}/files?per_page=100`);
+  const details = add(card, 'details');
+  add(details, 'summary', `${files.length}${files.length === 100 ? '+' : ''} changed files`);
+  files.forEach((f) => add(details, 'div', `${f.status}: ${f.filename}`));
+  const merge = add(card, 'button', 'MERGE');
+  merge.onclick = async () => {
+    if (!confirm(`Merge #${pull.number} into ${pull.base.ref}?\n${label}`)) return;
+    merge.disabled = true;
+    try {
+      // sha makes GitHub refuse if new saves arrived since you looked
+      await api(`${repo}/pulls/${pull.number}/merge`, {
+        method: 'PUT',
+        body: JSON.stringify({ merge_method: 'merge', sha: pull.head.sha })
+      });
+      load();
+    } catch (error) {
+      alert('Not merged: ' + error.message);
+      merge.disabled = false;
+    }
+  };
+}
+
+let loadCount = 0;
+async function load() {
+  const mine = ++loadCount;
+  $('list').replaceChildren();
+  const repos = (localStorage.getItem('repos') || '').split(',').map((r) => r.trim()).filter(Boolean);
+  if (!localStorage.getItem('token') || !repos.length) { $('settings').open = true; return; }
+  for (const repo of repos) {
+    if (mine !== loadCount) return;
+    const box = add($('list'), 'section');
+    add(box, 'h2', repo);
+    try {
+      const pulls = await api(`${repo}/pulls?state=open&base=main`);
+      if (!pulls.length) add(box, 'div', 'Nothing waiting on you.', 'panel');
+      for (const pull of pulls) await showPull(box, repo, pull);
+      const commits = await api(`${repo}/commits?sha=main&per_page=5`);
+      const recent = add(box, 'details', '', 'panel');
+      add(recent, 'summary', 'RECENT SAVES ON MAIN');
+      commits.forEach((c) => add(recent, 'div', `${c.commit.author.date.slice(0, 10)} ${c.commit.message.split('\n')[0]}`));
+    } catch (error) {
+      add(box, 'div', 'Could not load: ' + error.message, 'failed');
+    }
+  }
+}
+
+$('repos').value = localStorage.getItem('repos') || '';
+$('save').onclick = () => {
+  if ($('token').value.trim()) localStorage.setItem('token', $('token').value.trim());
+  localStorage.setItem('repos', $('repos').value);
+  $('token').value = '';
+  $('settings').open = false;
+  load();
+};
+$('forget').onclick = () => { localStorage.removeItem('token'); load(); };
+$('refresh').onclick = load;
+load();
+</script>
+</body>
+</html>
