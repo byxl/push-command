@@ -96,7 +96,7 @@ async function load() {
     const box = add($('list'), 'section');
     add(box, 'h2', repo);
     try {
-      const pulls = await api(`${repo}/pulls?state=open&base=main`);
+      const pulls = await api(`${repo}/pulls?state=open`);
       if (!pulls.length) add(box, 'div', 'Nothing waiting on you.', 'panel');
       for (const pull of pulls) await showPull(box, repo, pull);
       const commits = await api(`${repo}/commits?sha=main&per_page=5`);
