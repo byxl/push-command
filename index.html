@@ -10,7 +10,7 @@
   body { margin:0; padding:16px; background:#050b14; color:#bfeaff; font-family:monospace; }
   h1,h2 { color:#12e0ff; letter-spacing:3px; font-size:14px; }
   .panel { border:1px solid #12e0ff55; background:#0b1f3377; padding:12px; margin-bottom:12px; overflow-wrap:anywhere; }
-  input,button { font:inherit; padding:10px; background:#050b14; color:#bfeaff; border:1px solid #12e0ff; }
+  input,button,select { font:inherit; padding:10px; background:#050b14; color:#bfeaff; border:1px solid #12e0ff; }
   input { width:100%; box-sizing:border-box; margin-bottom:8px; }
   .passed { color:#4dffa6; } .failed { color:#ff5c6c; } .other { color:#ffb84d; }
   pre { white-space:pre-wrap; }
@@ -85,6 +85,33 @@ async function showPull(box, repo, pull) {
   };
 }
 
+async function showRecent(box, repo) {
+  const branches = await api(`${repo}/branches?per_page=100`);
+  const recent = add(box, 'details', '', 'panel');
+  add(recent, 'summary', 'RECENT SAVES');
+  const select = add(recent, 'select');
+  branches.forEach((b) => select.add(new Option(b.name, b.name)));
+  const key = 'recent:' + repo;
+  const saved = localStorage.getItem(key);
+  select.value = branches.some((b) => b.name === saved) ? saved : 'main';
+  if (!select.value && branches.length) select.value = branches[0].name;
+  const list = add(recent, 'div');
+  async function fill() {
+    const branch = select.value;
+    list.textContent = 'Loading...';
+    try {
+      const commits = await api(`${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=5`);
+      if (select.value !== branch) return;
+      list.replaceChildren();
+      commits.forEach((c) => add(list, 'div', `${c.commit.author.date.slice(0, 10)} ${c.commit.message.split('\n')[0]}`));
+    } catch (error) {
+      list.textContent = 'Could not load: ' + error.message;
+    }
+  }
+  select.onchange = () => { localStorage.setItem(key, select.value); fill(); };
+  await fill();
+}
+
 let loadCount = 0;
 async function load() {
   const mine = ++loadCount;
@@ -99,10 +126,7 @@ async function load() {
       const pulls = await api(`${repo}/pulls?state=open`);
       if (!pulls.length) add(box, 'div', 'Nothing waiting on you.', 'panel');
       for (const pull of pulls) await showPull(box, repo, pull);
-      const commits = await api(`${repo}/commits?sha=main&per_page=5`);
-      const recent = add(box, 'details', '', 'panel');
-      add(recent, 'summary', 'RECENT SAVES ON MAIN');
-      commits.forEach((c) => add(recent, 'div', `${c.commit.author.date.slice(0, 10)} ${c.commit.message.split('\n')[0]}`));
+      await showRecent(box, repo);
     } catch (error) {
       add(box, 'div', 'Could not load: ' + error.message, 'failed');
     }
